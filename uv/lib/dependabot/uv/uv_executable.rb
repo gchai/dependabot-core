@@ -144,9 +144,22 @@ module Dependabot
         ).void
       end
       def self.with_index_config(credentials, &block)
-        base_url, *extra_urls = credentials
-                                .select { |cred| cred["type"] == "python_index" && cred.replaces_base? }
-                                .map { |cred| AuthedUrlBuilder.authed_url(credential: cred) }
+        replacement_indexes = credentials.select do |cred|
+          cred["type"] == "python_index" && cred.replaces_base?
+        end
+        base_url, *extra_urls = replacement_indexes.map do |cred|
+          # The shared URL builder reads `token` only. Preserve the original credential and
+          # normalize just the URL used by pip, which reads it from a private config file.
+          username = cred["username"]
+          password = cred["password"] || cred["token"]
+          token = [username, password].compact.join(":") if username
+          url_credential = if token
+                             Dependabot::Credential.new(cred.to_h.merge("token" => token))
+                           else
+                             cred
+                           end
+          AuthedUrlBuilder.authed_url(credential: url_credential)
+        end
         return yield({}) unless base_url
 
         Tempfile.create(["dependabot-uv-pip", ".conf"]) do |config|

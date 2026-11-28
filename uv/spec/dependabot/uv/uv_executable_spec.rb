@@ -147,6 +147,104 @@ RSpec.describe Dependabot::Uv::UvExecutable do
         expect(pip_configs.first).not_to include("extra.example.com")
         expect(pip_install.first.join(" ")).not_to include("secret")
       end
+
+      context "when the index uses username and password" do
+        let(:credentials) do
+          [Dependabot::Credential.new(
+            "type" => "python_index",
+            "index-url" => "https://mirror.example.com/simple",
+            "username" => "machine@worker",
+            "password" => "secret#pass",
+            "replaces-base" => true
+          )]
+        end
+
+        it "uses HTTP basic authentication in pip's private config, not the command line" do
+          executable
+
+          expect(pip_configs.first).to include(
+            "index-url = https://machine%40worker:secret%23pass@mirror.example.com/simple"
+          )
+          expect(pip_install.first.join(" ")).not_to include("machine@worker")
+          expect(pip_install.first.join(" ")).not_to include("secret#pass")
+          expect(credentials.first["token"]).to be_nil
+        end
+      end
+
+      context "when the index uses username and token as a password" do
+        let(:credentials) do
+          [Dependabot::Credential.new(
+            "type" => "python_index",
+            "index-url" => "https://mirror.example.com/simple",
+            "username" => "machine-user",
+            "token" => "api-key",
+            "replaces-base" => true
+          )]
+        end
+
+        it "uses the token as the password in pip's private config" do
+          executable
+
+          expect(pip_configs.first).to include(
+            "index-url = https://machine-user:api-key@mirror.example.com/simple"
+          )
+          expect(pip_install.first.join(" ")).not_to include("api-key")
+        end
+      end
+
+      context "when the index supplies only a username" do
+        let(:credentials) do
+          [Dependabot::Credential.new(
+            "type" => "python_index",
+            "index-url" => "https://mirror.example.com/simple",
+            "username" => "machine-user",
+            "replaces-base" => true
+          )]
+        end
+
+        it "keeps username-only authentication rather than forging an empty password" do
+          executable
+
+          expect(pip_configs.first).to include(
+            "index-url = https://machine-user@mirror.example.com/simple"
+          )
+          expect(pip_configs.first).not_to include("machine-user:@")
+        end
+      end
+
+      context "when multiple Python indexes replace PyPI" do
+        let(:credentials) do
+          [
+            Dependabot::Credential.new(
+              "type" => "python_index",
+              "index-url" => "https://primary.example.com/simple",
+              "username" => "primary-user",
+              "password" => "primary-pass",
+              "replaces-base" => true
+            ),
+            Dependabot::Credential.new(
+              "type" => "python_index",
+              "index-url" => "https://secondary.example.com/simple",
+              "username" => "secondary-user",
+              "token" => "secondary-pass",
+              "replaces-base" => true
+            )
+          ]
+        end
+
+        it "passes credentials for both indexes through the private config only" do
+          executable
+
+          expect(pip_configs.first).to include(
+            "index-url = https://primary-user:primary-pass@primary.example.com/simple"
+          )
+          expect(pip_configs.first).to include(
+            "    https://secondary-user:secondary-pass@secondary.example.com/simple"
+          )
+          expect(pip_install.first.join(" ")).not_to include("primary-pass")
+          expect(pip_install.first.join(" ")).not_to include("secondary-pass")
+        end
+      end
     end
 
     context "when the required uv cannot be installed" do
